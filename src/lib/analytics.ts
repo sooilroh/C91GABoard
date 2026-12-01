@@ -237,3 +237,33 @@ export function computeRecentWindow(
     overallAvg: computeMean(courseAvgs),
   };
 }
+
+export function computeRecentWindowByParticipation(
+  rounds: GolfRound[],
+  windowSize = 9
+): RecentWindowSummary {
+  const sortedDesc = [...rounds].sort((a, b) => b.date.localeCompare(a.date));
+  const players = {} as RecentWindowSummary['players'];
+  const playerAvgs: number[] = [];
+
+  for (const player of CLUB_PLAYERS) {
+    const playedScores = sortedDesc
+      .map((r) => r.scores[player.key])
+      .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v))
+      .slice(0, windowSize);
+    const avg = computeMean(playedScores);
+    const stdDev = computeStdDev(playedScores);
+    if (avg !== null) playerAvgs.push(avg);
+    players[player.key] = {
+      avg,
+      stdDev,
+      gamesCount: playedScores.length,
+    };
+  }
+
+  return {
+    windowSize,
+    players,
+    overallAvg: computeMean(playerAvgs),
+  };
+}

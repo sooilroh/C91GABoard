@@ -400,7 +400,7 @@ export function OverviewView({
 
       {/* Recent 9 Games Summary Table (matching rows 59-60 of C91GA sheet) */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border-hairline)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-[var(--border-hairline)]">
           <div>
             <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
               최근 {recentWindow.windowSize}게임 컨디션 요약
@@ -409,13 +409,22 @@ export function OverviewView({
               가장 최근 {recentWindow.windowSize}개 라운드 기준 평균 및 편차입니다.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('yearly')}
-            className="text-xs font-medium text-[var(--accent-green)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            연도별 통계 전체 보기 →
-          </button>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => onNavigateTab('handicap')}
+              className="text-xs font-medium text-[var(--accent-green)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              핸디 매트릭스 보기 →
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('yearly')}
+              className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent-green)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              연도별 통계 전체 보기 →
+            </button>
+          </div>
         </div>
 
         <div className="overflow-x-auto">

@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Plus,
+  Scale,
   Settings,
   TableProperties,
   Trophy,
@@ -19,6 +20,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ClubProvider, useClub } from './context/ClubContext';
 import { AuthGate } from './components/AuthGate';
 import { OverviewView } from './components/OverviewView';
+import { HandicapView } from './components/HandicapView';
 import { YearlyStatsView } from './components/YearlyStatsView';
 import { ScoreSheetView } from './components/ScoreSheetView';
 import { ChampionsView } from './components/ChampionsView';
@@ -36,6 +38,7 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'overview', label: '대시보드 요약', icon: BarChart3 },
+  { id: 'handicap', label: '최근 9게임 & 핸디', icon: Scale },
   { id: 'yearly', label: '연도별 통계 & 목표', icon: CalendarRange },
   { id: 'sheet', label: '라운딩 스코어 시트', icon: TableProperties },
   { id: 'champions', label: '챔피언 명예의 전당', icon: Trophy },
@@ -245,6 +248,8 @@ function DashboardShell() {
               onNavigateTab={setActiveTab}
             />
           )}
+
+          {activeTab === 'handicap' && <HandicapView rounds={rounds} />}
 
           {activeTab === 'yearly' && (
             <YearlyStatsView

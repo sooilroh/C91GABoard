@@ -98,4 +98,10 @@ export interface RecentWindowSummary {
   overallAvg: number | null;
 }
 
-export type DashboardTab = 'overview' | 'yearly' | 'sheet' | 'champions' | 'settings';
+export type DashboardTab =
+  | 'overview'
+  | 'handicap'
+  | 'yearly'
+  | 'sheet'
+  | 'champions'
+  | 'settings';
