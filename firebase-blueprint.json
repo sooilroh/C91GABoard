@@ -1,0 +1,208 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile storing user preferences and active club reference.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "activeClubId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "activeClubId", "updatedAt"]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "Golf club workspace metadata, 8-player roster, and invite configuration.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviteCode": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "playerNames": {
+          "type": "array",
+          "description": "Ordered 8 player display names."
+        },
+        "seeded": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "ownerUid", "inviteCode", "playerNames", "seeded", "createdAt", "updatedAt"]
+    },
+    "ClubMember": {
+      "title": "ClubMember",
+      "description": "Membership record for a club participant without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "editor"]
+        },
+        "inviteCodeUsed": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "GolfRound": {
+      "title": "GolfRound",
+      "description": "Single golf outing record with date, course name, 8 player scores, course average, +/- points, and notes.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "seasonYear": {
+          "type": "number"
+        },
+        "courseName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scores": {
+          "type": "object"
+        },
+        "courseAvg": {
+          "type": "number"
+        },
+        "points": {
+          "type": "object"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["date", "seasonYear", "courseName", "scores", "points", "note", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "YearGoal": {
+      "title": "YearGoal",
+      "description": "Annual target strokes for each of the 8 players in a given season year.",
+      "type": "object",
+      "properties": {
+        "year": {
+          "type": "number"
+        },
+        "targets": {
+          "type": "object"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["year", "targets", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile documents isolated per authenticated user."
+    },
+    "/clubs/{clubId}": {
+      "schema": {
+        "$ref": "#/entities/Club"
+      },
+      "description": "Shared golf club workspace metadata and roster."
+    },
+    "/clubs/{clubId}/members/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/ClubMember"
+      },
+      "description": "Club membership and authorization role per user."
+    },
+    "/clubs/{clubId}/rounds/{roundId}": {
+      "schema": {
+        "$ref": "#/entities/GolfRound"
+      },
+      "description": "All recorded golf rounds for the club."
+    },
+    "/clubs/{clubId}/goals/{yearId}": {
+      "schema": {
+        "$ref": "#/entities/YearGoal"
+      },
+      "description": "Annual player score targets keyed by season year."
+    }
+  }
+}

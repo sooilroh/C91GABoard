@@ -1,0 +1,6 @@
+{
+  "name": "C91GA Golf Club Dashboard",
+  "description": "매년 친구들과 골프 스코어, 연도별 일취월장·평균·편차·목표, 챔피언 명예의 전당을 기록하고 공유하는 클럽하우스 대시보드",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

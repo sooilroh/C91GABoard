@@ -1,0 +1,237 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'sooil.roh@gmail.com';
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isClubOwner(clubId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/clubs/$(clubId))
+        && get(/databases/$(database)/documents/clubs/$(clubId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isClubMember(clubId) {
+      return isSignedIn() && (
+        isAdmin()
+        || isClubOwner(clubId)
+        || exists(/databases/$(database)/documents/clubs/$(clubId)/members/$(request.auth.uid))
+      );
+    }
+
+    function isValidOptionalScore(val) {
+      return val == null || (val is number && val >= 40 && val <= 200);
+    }
+
+    function isValidOptionalPoint(val) {
+      return val == null || (val is number && val >= -500 && val <= 500);
+    }
+
+    function isValidScoreMap(m) {
+      return m is map
+        && m.keys().hasOnly(['kdw', 'ksi', 'kys', 'jch', 'csh', 'cjh', 'nsi', 'kis'])
+        && (!('kdw' in m) || isValidOptionalScore(m.kdw))
+        && (!('ksi' in m) || isValidOptionalScore(m.ksi))
+        && (!('kys' in m) || isValidOptionalScore(m.kys))
+        && (!('jch' in m) || isValidOptionalScore(m.jch))
+        && (!('csh' in m) || isValidOptionalScore(m.csh))
+        && (!('cjh' in m) || isValidOptionalScore(m.cjh))
+        && (!('nsi' in m) || isValidOptionalScore(m.nsi))
+        && (!('kis' in m) || isValidOptionalScore(m.kis));
+    }
+
+    function isValidPointMap(m) {
+      return m is map
+        && m.keys().hasOnly(['kdw', 'ksi', 'kys', 'jch', 'csh', 'cjh', 'nsi', 'kis'])
+        && (!('kdw' in m) || isValidOptionalPoint(m.kdw))
+        && (!('ksi' in m) || isValidOptionalPoint(m.ksi))
+        && (!('kys' in m) || isValidOptionalPoint(m.kys))
+        && (!('jch' in m) || isValidOptionalPoint(m.jch))
+        && (!('csh' in m) || isValidOptionalPoint(m.csh))
+        && (!('cjh' in m) || isValidOptionalPoint(m.cjh))
+        && (!('nsi' in m) || isValidOptionalPoint(m.nsi))
+        && (!('kis' in m) || isValidOptionalPoint(m.kis));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'activeClubId', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeClubId', 'updatedAt'])
+        && data.uid == userId
+        && data.uid is string && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.activeClubId is string && isValidId(data.activeClubId)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidClub(data) {
+      return data.keys().hasAll(['name', 'ownerUid', 'inviteCode', 'playerNames', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'ownerUid', 'inviteCode', 'playerNames', 'seeded', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.ownerUid is string && data.ownerUid.size() <= 128
+        && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 24 && data.inviteCode.matches('^[A-Z0-9\\-]+$')
+        && data.playerNames is list && data.playerNames.size() == 8 && data.playerNames[0] is string && data.playerNames[0].size() <= 30
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidClubMember(data, memberId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'inviteCodeUsed', 'joinedAt'])
+        && data.uid == memberId
+        && data.uid is string && data.uid.size() <= 128
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['admin', 'editor']
+        && (!('inviteCodeUsed' in data) || (data.inviteCodeUsed is string && data.inviteCodeUsed.size() <= 24))
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidGolfRound(data) {
+      return data.keys().hasAll(['date', 'seasonYear', 'courseName', 'scores', 'points', 'note', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['date', 'seasonYear', 'courseName', 'scores', 'courseAvg', 'points', 'note', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.seasonYear is int && data.seasonYear >= 2000 && data.seasonYear <= 2100
+        && data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 80
+        && isValidScoreMap(data.scores)
+        && (!('courseAvg' in data) || data.courseAvg == null || (data.courseAvg is number && data.courseAvg >= 40 && data.courseAvg <= 200))
+        && isValidPointMap(data.points)
+        && data.note is string && data.note.size() <= 300
+        && data.createdBy is string && data.createdBy.size() <= 128
+        && data.updatedBy == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidYearGoal(data, yearId) {
+      return data.keys().hasAll(['year', 'targets', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['year', 'targets', 'updatedBy', 'updatedAt'])
+        && data.year is int && data.year >= 2000 && data.year <= 2100
+        && string(data.year) == yearId
+        && isValidScoreMap(data.targets)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId) && isValidUserProfile(incoming(), userId);
+      allow update: if isValidId(userId) && isVerified() && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeClubId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /clubs/{clubId} {
+      allow get: if isValidId(clubId) && isClubMember(clubId);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+      allow create: if isValidId(clubId) && isVerified()
+        && isValidClub(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(clubId) && isVerified()
+        && (isAdmin() || existing().ownerUid == request.auth.uid)
+        && isValidClub(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'playerNames', 'seeded', 'updatedAt']);
+      allow delete: if false;
+
+      match /members/{memberId} {
+        allow get: if isValidId(clubId) && isValidId(memberId) && isClubMember(clubId);
+        allow list: if isValidId(clubId) && isClubMember(clubId);
+        allow create: if isValidId(clubId) && isValidId(memberId) && isVerified()
+          && isValidClubMember(incoming(), memberId)
+          && incoming().joinedAt == request.time
+          && (
+            (isAdmin() || isClubOwner(clubId))
+            || (
+              memberId == request.auth.uid
+              && incoming().role == 'editor'
+              && 'inviteCodeUsed' in incoming()
+              && incoming().inviteCodeUsed == get(/databases/$(database)/documents/clubs/$(clubId)).data.inviteCode
+            )
+          );
+        allow update: if isValidId(clubId) && isValidId(memberId) && isVerified()
+          && isValidClubMember(incoming(), memberId)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && (
+            (
+              (isAdmin() || isClubOwner(clubId))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role'])
+            )
+            || (
+              memberId == request.auth.uid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly(['displayName'])
+            )
+          );
+        allow delete: if isValidId(clubId) && isValidId(memberId) && isVerified()
+          && (isAdmin() || isClubOwner(clubId))
+          && memberId != get(/databases/$(database)/documents/clubs/$(clubId)).data.ownerUid;
+      }
+
+      match /rounds/{roundId} {
+        allow get: if isValidId(clubId) && isValidId(roundId) && isClubMember(clubId);
+        allow list: if isValidId(clubId) && isClubMember(clubId);
+        allow create: if isValidId(clubId) && isValidId(roundId) && isVerified()
+          && isClubMember(clubId)
+          && isValidGolfRound(incoming())
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(clubId) && isValidId(roundId) && isVerified()
+          && isClubMember(clubId)
+          && isValidGolfRound(incoming())
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'seasonYear', 'courseName', 'scores', 'courseAvg', 'points', 'note', 'updatedBy', 'updatedAt']);
+        allow delete: if isValidId(clubId) && isValidId(roundId) && isVerified() && isClubMember(clubId);
+      }
+
+      match /goals/{yearId} {
+        allow get: if isValidId(clubId) && isValidId(yearId) && isClubMember(clubId);
+        allow list: if isValidId(clubId) && isClubMember(clubId);
+        allow create: if isValidId(clubId) && isValidId(yearId) && isVerified()
+          && isClubMember(clubId)
+          && isValidYearGoal(incoming(), yearId);
+        allow update: if isValidId(clubId) && isValidId(yearId) && isVerified()
+          && isClubMember(clubId)
+          && isValidYearGoal(incoming(), yearId)
+          && incoming().year == existing().year
+          && incoming().diff(existing()).affectedKeys().hasOnly(['targets', 'updatedBy', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+  }
+}
