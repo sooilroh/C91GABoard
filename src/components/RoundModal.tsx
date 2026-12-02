@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { CLUB_PLAYERS, GolfRound, PlayerKey, PointMap, ScoreMap } from '../types/golf';
-import { computeAutoCourseAvg, getRoundWinners } from '../lib/analytics';
+import {
+  arePointMapsEqual,
+  computeAutoCourseAvg,
+  computeAutoRoundPoints,
+  getRoundWinners,
+  isPointMapEmpty,
+  sortRoundsChronological,
+} from '../lib/analytics';
 import { RoundFormPayload, useClub } from '../context/ClubContext';
 
 interface RoundModalProps {
@@ -37,7 +44,7 @@ function emptyPointMap(): PointMap {
 }
 
 export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
-  const { addRound, updateRound, deleteRound } = useClub();
+  const { rounds, addRound, updateRound, deleteRound } = useClub();
 
   const [date, setDate] = useState('2026-11-30');
   const [seasonYear, setSeasonYear] = useState(2026);
@@ -64,6 +71,7 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
   });
   const [manualCourseAvg, setManualCourseAvg] = useState('');
   const [useAutoAvg, setUseAutoAvg] = useState(true);
+  const [useAutoPoints, setUseAutoPoints] = useState(true);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -103,6 +111,21 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
         setUseAutoAvg(true);
         setManualCourseAvg('');
       }
+
+      const prevAsc = sortRoundsChronological(rounds).filter((r) => {
+        if (r.id === editingRound.id) return false;
+        if (r.date < editingRound.date) return true;
+        if (r.date === editingRound.date) {
+          return r.id.localeCompare(editingRound.id) < 0;
+        }
+        return false;
+      });
+      const autoPts = computeAutoRoundPoints(editingRound.scores, prevAsc);
+      const shouldAutoPoints =
+        isPointMapEmpty(editingRound.points) ||
+        arePointMapsEqual(editingRound.points, autoPts.points);
+      setUseAutoPoints(shouldAutoPoints);
+
       setNote(editingRound.note || '');
     } else {
       const today = new Date().toISOString().slice(0, 10);
@@ -131,9 +154,10 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
       });
       setUseAutoAvg(true);
       setManualCourseAvg('');
+      setUseAutoPoints(true);
       setNote('');
     }
-  }, [open, editingRound]);
+  }, [open, editingRound, rounds]);
 
   const parsedScores = useMemo<ScoreMap>(() => {
     const out = emptyScoreMap();
@@ -148,6 +172,24 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
     }
     return out;
   }, [scoreInputs]);
+
+  const previousRoundsAsc = useMemo(() => {
+    const sorted = sortRoundsChronological(rounds);
+    return sorted.filter((r) => {
+      if (editingRound && r.id === editingRound.id) return false;
+      if (r.date < date) return true;
+      if (r.date === date) {
+        if (!editingRound) return true;
+        return r.id.localeCompare(editingRound.id) < 0;
+      }
+      return false;
+    });
+  }, [rounds, date, editingRound]);
+
+  const autoPointsResult = useMemo(
+    () => computeAutoRoundPoints(parsedScores, previousRoundsAsc),
+    [parsedScores, previousRoundsAsc]
+  );
 
   const autoCourseAvg = useMemo(() => computeAutoCourseAvg(parsedScores), [parsedScores]);
   const { winners } = useMemo(() => getRoundWinners(parsedScores), [parsedScores]);
@@ -185,16 +227,20 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
       }
     }
 
-    const finalPoints = emptyPointMap();
-    for (const p of CLUB_PLAYERS) {
-      const raw = pointInputs[p.key].trim();
-      if (raw) {
-        const n = Number(raw);
-        if (!Number.isFinite(n) || n < -500 || n > 500) {
-          setErrorMsg(`${p.name} +/- 포인트는 -500~500 사이여야 합니다.`);
-          return;
+    let finalPoints = emptyPointMap();
+    if (useAutoPoints) {
+      finalPoints = autoPointsResult.points;
+    } else {
+      for (const p of CLUB_PLAYERS) {
+        const raw = pointInputs[p.key].trim();
+        if (raw) {
+          const n = Number(raw);
+          if (!Number.isFinite(n) || n < -500 || n > 500) {
+            setErrorMsg(`${p.name} +/- 포인트는 -500~500 사이여야 합니다.`);
+            return;
+          }
+          finalPoints[p.key] = n;
         }
-        finalPoints[p.key] = n;
       }
     }
 
@@ -349,6 +395,9 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {CLUB_PLAYERS.map((player) => {
                 const isWinner = winners.includes(player.key);
+                const currRank = autoPointsResult.currentRanks[player.key];
+                const isAbsent = autoPointsResult.isAbsent[player.key];
+                const effScore = autoPointsResult.effectiveScores[player.key];
                 return (
                   <div
                     key={player.key}
@@ -358,9 +407,18 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
                         : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'
                     }`}
                   >
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      {player.name}
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">
+                        {player.name}
+                      </label>
+                      {currRank !== null && (
+                        <span className="text-[11px] font-num font-medium text-[var(--text-muted)] truncate">
+                          {isAbsent && effScore !== null
+                            ? `9평 ${effScore.toFixed(1)} · ${currRank}등`
+                            : `${currRank}등`}
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="number"
                       inputMode="numeric"
@@ -452,31 +510,117 @@ export function RoundModal({ open, editingRound, onClose }: RoundModalProps) {
           </div>
 
           <div>
-            <span className="block text-xs font-semibold text-[var(--text-primary)] mb-2">
-              멤버별 +/- 포인트 기록 (선택)
-            </span>
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-              {CLUB_PLAYERS.map((player) => (
-                <div key={player.key}>
-                  <label className="block text-[11px] text-[var(--text-muted)] mb-1 truncate">
-                    {player.name}
-                  </label>
-                  <input
-                    type="number"
-                    min={-500}
-                    max={500}
-                    placeholder="0"
-                    value={pointInputs[player.key]}
-                    onChange={(e) =>
-                      setPointInputs((prev) => ({
-                        ...prev,
-                        [player.key]: e.target.value,
-                      }))
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div>
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  멤버별 +/- 포인트 기록
+                </span>
+                <span className="ml-2 text-[11px] text-[var(--text-muted)]">
+                  1등·향상 0 / 유지 -5 / 하락·결장 -10 (결장자는 최근 9게임 평균으로 전체 등수 산정)
+                </span>
+              </div>
+              <div className="flex items-center gap-1 p-0.5 rounded bg-[var(--bg-surface-muted)]">
+                <button
+                  type="button"
+                  onClick={() => setUseAutoPoints(true)}
+                  className={`px-2 py-0.5 rounded text-xs cursor-pointer ${
+                    useAutoPoints
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  자동계산
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (useAutoPoints) {
+                      const nextInputs = {} as Record<PlayerKey, string>;
+                      for (const p of CLUB_PLAYERS) {
+                        const v = autoPointsResult.points[p.key];
+                        nextInputs[p.key] =
+                          v !== null && v !== undefined ? String(v) : '';
+                      }
+                      setPointInputs(nextInputs);
                     }
-                    className="w-full px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-num text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-green)]"
-                  />
-                </div>
-              ))}
+                    setUseAutoPoints(false);
+                  }}
+                  className={`px-2 py-0.5 rounded text-xs cursor-pointer ${
+                    !useAutoPoints
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  직접입력
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+              {CLUB_PLAYERS.map((player) => {
+                const autoVal = autoPointsResult.points[player.key];
+                const currRank = autoPointsResult.currentRanks[player.key];
+                const prevRank = autoPointsResult.previousRanks[player.key];
+                const isAbsent = autoPointsResult.isAbsent[player.key];
+
+                let rankNote = '대기';
+                if (autoVal !== null && autoVal !== undefined) {
+                  if (isAbsent) {
+                    rankNote = currRank !== null ? `결장 (${currRank}등)` : '결장';
+                  } else if (currRank === 1) {
+                    rankNote = '1등 (0)';
+                  } else if (prevRank === null) {
+                    rankNote = `${currRank}등 (첫기록)`;
+                  } else {
+                    rankNote = `${prevRank}→${currRank}등`;
+                  }
+                }
+
+                return (
+                  <div key={player.key}>
+                    <label className="block text-[11px] text-[var(--text-muted)] mb-1 truncate">
+                      {player.name}
+                    </label>
+                    {useAutoPoints ? (
+                      <div className="px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-center">
+                        <div
+                          className={`text-xs font-num font-semibold ${
+                            autoVal === 0
+                              ? 'text-[var(--accent-green)]'
+                              : autoVal === -5
+                                ? 'text-[var(--accent-gold)]'
+                                : autoVal === -10
+                                  ? 'text-[var(--accent-red)]'
+                                  : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {autoVal !== null && autoVal !== undefined
+                            ? autoVal
+                            : '—'}
+                        </div>
+                        <div className="text-[10px] font-num text-[var(--text-muted)] truncate mt-0.5">
+                          {rankNote}
+                        </div>
+                      </div>
+                    ) : (
+                      <input
+                        type="number"
+                        min={-500}
+                        max={500}
+                        placeholder="0"
+                        value={pointInputs[player.key]}
+                        onChange={(e) =>
+                          setPointInputs((prev) => ({
+                            ...prev,
+                            [player.key]: e.target.value,
+                          }))
+                        }
+                        className="w-full px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-num text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-green)]"
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 

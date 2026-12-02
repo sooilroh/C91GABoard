@@ -3,6 +3,7 @@ import {
   GolfRound,
   PlayerKey,
   PlayerYearlyMetric,
+  PointMap,
   RecentWindowSummary,
   ScoreMap,
   YearlySummary,
@@ -52,6 +53,178 @@ export function getRoundWinners(scores: ScoreMap): {
   }
 
   return { winners, bestScore };
+}
+
+export function sortRoundsChronological(rounds: GolfRound[]): GolfRound[] {
+  return [...rounds].sort((a, b) => {
+    const dateDiff = a.date.localeCompare(b.date);
+    if (dateDiff !== 0) return dateDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+// Standard competition ranking (1, 2, 3, 3, 5, 6, 7, 8) ascending (lower golf score = better rank)
+export function computeRoundRanks(
+  scores: ScoreMap
+): Record<PlayerKey, number | null> {
+  const ranks = {} as Record<PlayerKey, number | null>;
+  const validScores = CLUB_PLAYERS.map((p) => scores[p.key]).filter(
+    (v): v is number => typeof v === 'number' && !Number.isNaN(v)
+  );
+
+  for (const player of CLUB_PLAYERS) {
+    const score = scores[player.key];
+    if (typeof score !== 'number' || Number.isNaN(score)) {
+      ranks[player.key] = null;
+      continue;
+    }
+    const betterCount = validScores.filter((s) => s < score).length;
+    ranks[player.key] = 1 + betterCount;
+  }
+
+  return ranks;
+}
+
+export interface AutoRoundPointsResult {
+  points: PointMap;
+  currentRanks: Record<PlayerKey, number | null>;
+  previousRanks: Record<PlayerKey, number | null>;
+  effectiveScores: ScoreMap;
+  isAbsent: Record<PlayerKey, boolean>;
+}
+
+/**
+ * Computes effective scores for ranking a round:
+ * - Attended player => actual score
+ * - Absent player => recent 9-game average from prior rounds (club's last 9 rounds, or player's last 9 if missed all 9)
+ */
+export function computeEffectiveScoresForRound(
+  scores: ScoreMap,
+  previousRoundsAsc: GolfRound[]
+): { effectiveScores: ScoreMap; isAbsent: Record<PlayerKey, boolean> } {
+  const effectiveScores = {} as ScoreMap;
+  const isAbsent = {} as Record<PlayerKey, boolean>;
+  const recentClub9 = previousRoundsAsc.slice(-9);
+
+  for (const player of CLUB_PLAYERS) {
+    const actual = scores[player.key];
+    if (typeof actual === 'number' && !Number.isNaN(actual)) {
+      effectiveScores[player.key] = actual;
+      isAbsent[player.key] = false;
+      continue;
+    }
+
+    isAbsent[player.key] = true;
+    const clubWindowScores = recentClub9
+      .map((r) => r.scores[player.key])
+      .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
+
+    if (clubWindowScores.length > 0) {
+      effectiveScores[player.key] = computeMean(clubWindowScores);
+    } else {
+      const playerRecent9 = previousRoundsAsc
+        .map((r) => r.scores[player.key])
+        .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v))
+        .slice(-9);
+      effectiveScores[player.key] = computeMean(playerRecent9);
+    }
+  }
+
+  return { effectiveScores, isAbsent };
+}
+
+/**
+ * Computes +/- points for a round:
+ * - Absent player => always -10, and their effective score is recent 9-game average for full ranking
+ * - Attended 1st place (rank === 1) => 0
+ * - Attended with no prior rank => 0
+ * - Attended rank improved (currRank < prevRank) => 0
+ * - Attended rank unchanged (currRank === prevRank) => -5
+ * - Attended rank dropped (currRank > prevRank) => -10
+ */
+export function computeAutoRoundPoints(
+  currentScores: ScoreMap,
+  previousRoundsAsc: GolfRound[]
+): AutoRoundPointsResult {
+  const hasAnyScore = CLUB_PLAYERS.some((p) => {
+    const v = currentScores[p.key];
+    return typeof v === 'number' && !Number.isNaN(v);
+  });
+
+  if (!hasAnyScore) {
+    const emptyRanks = {} as Record<PlayerKey, number | null>;
+    const emptyPoints = {} as PointMap;
+    const emptyScores = {} as ScoreMap;
+    const emptyAbsent = {} as Record<PlayerKey, boolean>;
+    for (const p of CLUB_PLAYERS) {
+      emptyRanks[p.key] = null;
+      emptyPoints[p.key] = null;
+      emptyScores[p.key] = null;
+      emptyAbsent[p.key] = true;
+    }
+    return {
+      points: emptyPoints,
+      currentRanks: emptyRanks,
+      previousRanks: emptyRanks,
+      effectiveScores: emptyScores,
+      isAbsent: emptyAbsent,
+    };
+  }
+
+  const { effectiveScores, isAbsent } = computeEffectiveScoresForRound(
+    currentScores,
+    previousRoundsAsc
+  );
+  const currentRanks = computeRoundRanks(effectiveScores);
+  const previousRanks = {} as Record<PlayerKey, number | null>;
+  const points = {} as PointMap;
+
+  let prevRanksMap: Record<PlayerKey, number | null> | null = null;
+  if (previousRoundsAsc.length > 0) {
+    const lastIdx = previousRoundsAsc.length - 1;
+    const lastRound = previousRoundsAsc[lastIdx];
+    const { effectiveScores: prevEff } = computeEffectiveScoresForRound(
+      lastRound.scores,
+      previousRoundsAsc.slice(0, lastIdx)
+    );
+    prevRanksMap = computeRoundRanks(prevEff);
+  }
+
+  for (const player of CLUB_PLAYERS) {
+    const currRank = currentRanks[player.key];
+    const prevRank = prevRanksMap ? prevRanksMap[player.key] : null;
+    previousRanks[player.key] = prevRank;
+
+    if (isAbsent[player.key]) {
+      points[player.key] = -10;
+    } else if (currRank === 1) {
+      points[player.key] = 0;
+    } else if (prevRank === null || currRank === null) {
+      points[player.key] = 0;
+    } else if (currRank < prevRank) {
+      points[player.key] = 0;
+    } else if (currRank === prevRank) {
+      points[player.key] = -5;
+    } else {
+      points[player.key] = -10;
+    }
+  }
+
+  return { points, currentRanks, previousRanks, effectiveScores, isAbsent };
+}
+
+export function arePointMapsEqual(a: PointMap, b: PointMap): boolean {
+  for (const p of CLUB_PLAYERS) {
+    const va = a?.[p.key] ?? null;
+    const vb = b?.[p.key] ?? null;
+    if (va !== vb) return false;
+  }
+  return true;
+}
+
+export function isPointMapEmpty(m: PointMap | undefined): boolean {
+  if (!m) return true;
+  return CLUB_PLAYERS.every((p) => m[p.key] === null || m[p.key] === undefined);
 }
 
 export function formatScore(val: number | null | undefined, digits = 1): string {

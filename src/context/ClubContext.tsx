@@ -43,6 +43,11 @@ import {
   YearGoal,
 } from '../types/golf';
 import { C91GA_SEED_GOALS, C91GA_SEED_ROUNDS } from '../data/c91gaSeed';
+import {
+  arePointMapsEqual,
+  computeAutoRoundPoints,
+  sortRoundsChronological,
+} from '../lib/analytics';
 
 export interface RoundFormPayload {
   date: string;
@@ -72,6 +77,7 @@ interface ClubContextValue {
   addRound: (payload: RoundFormPayload) => Promise<void>;
   updateRound: (roundId: string, payload: RoundFormPayload) => Promise<void>;
   deleteRound: (roundId: string) => Promise<void>;
+  recalculatePoints: (yearFilter: number | 'all') => Promise<number>;
   saveYearGoal: (year: number, targets: ScoreMap) => Promise<void>;
   updateClubSettings: (updates: {
     name: string;
@@ -306,14 +312,26 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         if (snap.exists()) {
           const d = snap.data();
+          const canonicalNames = CLUB_PLAYERS.map((p) => p.name);
+          const storedNames = Array.isArray(d.playerNames)
+            ? (d.playerNames as string[])
+            : canonicalNames;
+          if (
+            storedNames.includes('전창흥') &&
+            (d.ownerUid === user.uid ||
+              (user.email === ADMIN_EMAIL && user.emailVerified))
+          ) {
+            void updateDoc(doc(db, 'clubs', activeClubId), {
+              playerNames: canonicalNames,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
           setClub({
             id: snap.id,
             name: d.name || 'C91GA',
             ownerUid: d.ownerUid,
             inviteCode: d.inviteCode,
-            playerNames: Array.isArray(d.playerNames)
-              ? d.playerNames
-              : CLUB_PLAYERS.map((p) => p.name),
+            playerNames: canonicalNames,
             seeded: Boolean(d.seeded),
           });
         } else {
@@ -506,34 +524,105 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
+  const cascadeAutoPoints = useCallback(
+    async (
+      prevRounds: GolfRound[],
+      nextRounds: GolfRound[],
+      excludeId?: string
+    ) => {
+      if (!user || !activeClubId) return;
+      const prevSorted = sortRoundsChronological(prevRounds);
+      const wasAuto = new Map<string, boolean>();
+      for (let i = 0; i < prevSorted.length; i++) {
+        const r = prevSorted[i];
+        const auto = computeAutoRoundPoints(
+          r.scores,
+          prevSorted.slice(0, i)
+        ).points;
+        wasAuto.set(r.id, arePointMapsEqual(r.points, auto));
+      }
+
+      const nextSorted = sortRoundsChronological(nextRounds);
+      const updates: { id: string; points: PointMap }[] = [];
+
+      for (let i = 0; i < nextSorted.length; i++) {
+        const r = nextSorted[i];
+        if (r.id === excludeId) continue;
+        if (!wasAuto.get(r.id)) continue;
+        const recomputed = computeAutoRoundPoints(
+          r.scores,
+          nextSorted.slice(0, i)
+        ).points;
+        if (!arePointMapsEqual(r.points, recomputed)) {
+          r.points = recomputed;
+          updates.push({ id: r.id, points: recomputed });
+        }
+      }
+
+      for (let start = 0; start < updates.length; start += 400) {
+        const batch = writeBatch(db);
+        const chunk = updates.slice(start, start + 400);
+        for (const item of chunk) {
+          batch.update(doc(db, 'clubs', activeClubId, 'rounds', item.id), {
+            points: sanitizePoints(item.points),
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+    },
+    [user, activeClubId]
+  );
+
   const addRound = useCallback(
     async (payload: RoundFormPayload) => {
       if (!user || !activeClubId) return;
       const roundId = `r_${payload.date.replace(/-/g, '')}_${Date.now().toString(36)}`;
       const path = `clubs/${activeClubId}/rounds/${roundId}`;
 
+      const sanitizedScores = sanitizeScores(payload.scores);
+      const sanitizedCourseAvg =
+        typeof payload.courseAvg === 'number' && !Number.isNaN(payload.courseAvg)
+          ? Math.round(payload.courseAvg * 10) / 10
+          : null;
+      const sanitizedPoints = sanitizePoints(payload.points);
+      const cleanCourseName = payload.courseName.trim().slice(0, 80);
+      const cleanNote = payload.note.trim().slice(0, 300);
+
       try {
         await setDoc(doc(db, 'clubs', activeClubId, 'rounds', roundId), {
           date: payload.date,
           seasonYear: Math.trunc(payload.seasonYear),
-          courseName: payload.courseName.trim().slice(0, 80),
-          scores: sanitizeScores(payload.scores),
-          courseAvg:
-            typeof payload.courseAvg === 'number' && !Number.isNaN(payload.courseAvg)
-              ? Math.round(payload.courseAvg * 10) / 10
-              : null,
-          points: sanitizePoints(payload.points),
-          note: payload.note.trim().slice(0, 300),
+          courseName: cleanCourseName,
+          scores: sanitizedScores,
+          courseAvg: sanitizedCourseAvg,
+          points: sanitizedPoints,
+          note: cleanNote,
           createdBy: user.uid,
           updatedBy: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+
+        const newRoundObj: GolfRound = {
+          id: roundId,
+          date: payload.date,
+          seasonYear: Math.trunc(payload.seasonYear),
+          courseName: cleanCourseName,
+          scores: sanitizedScores,
+          courseAvg: sanitizedCourseAvg,
+          points: sanitizedPoints,
+          note: cleanNote,
+          createdBy: user.uid,
+          updatedBy: user.uid,
+        };
+        await cascadeAutoPoints(rounds, [...rounds, newRoundObj], roundId);
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, path);
       }
     },
-    [user, activeClubId]
+    [user, activeClubId, rounds, cascadeAutoPoints]
   );
 
   const updateRound = useCallback(
@@ -541,26 +630,49 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       if (!user || !activeClubId) return;
       const path = `clubs/${activeClubId}/rounds/${roundId}`;
 
+      const sanitizedScores = sanitizeScores(payload.scores);
+      const sanitizedCourseAvg =
+        typeof payload.courseAvg === 'number' && !Number.isNaN(payload.courseAvg)
+          ? Math.round(payload.courseAvg * 10) / 10
+          : null;
+      const sanitizedPoints = sanitizePoints(payload.points);
+      const cleanCourseName = payload.courseName.trim().slice(0, 80);
+      const cleanNote = payload.note.trim().slice(0, 300);
+
       try {
         await updateDoc(doc(db, 'clubs', activeClubId, 'rounds', roundId), {
           date: payload.date,
           seasonYear: Math.trunc(payload.seasonYear),
-          courseName: payload.courseName.trim().slice(0, 80),
-          scores: sanitizeScores(payload.scores),
-          courseAvg:
-            typeof payload.courseAvg === 'number' && !Number.isNaN(payload.courseAvg)
-              ? Math.round(payload.courseAvg * 10) / 10
-              : null,
-          points: sanitizePoints(payload.points),
-          note: payload.note.trim().slice(0, 300),
+          courseName: cleanCourseName,
+          scores: sanitizedScores,
+          courseAvg: sanitizedCourseAvg,
+          points: sanitizedPoints,
+          note: cleanNote,
           updatedBy: user.uid,
           updatedAt: serverTimestamp(),
         });
+
+        const nextRounds = rounds.map((r) =>
+          r.id === roundId
+            ? {
+                ...r,
+                date: payload.date,
+                seasonYear: Math.trunc(payload.seasonYear),
+                courseName: cleanCourseName,
+                scores: sanitizedScores,
+                courseAvg: sanitizedCourseAvg,
+                points: sanitizedPoints,
+                note: cleanNote,
+                updatedBy: user.uid,
+              }
+            : r
+        );
+        await cascadeAutoPoints(rounds, nextRounds, roundId);
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, path);
       }
     },
-    [user, activeClubId]
+    [user, activeClubId, rounds, cascadeAutoPoints]
   );
 
   const deleteRound = useCallback(
@@ -570,11 +682,56 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await deleteDoc(doc(db, 'clubs', activeClubId, 'rounds', roundId));
+        const nextRounds = rounds.filter((r) => r.id !== roundId);
+        await cascadeAutoPoints(rounds, nextRounds);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, path);
       }
     },
-    [user, activeClubId]
+    [user, activeClubId, rounds, cascadeAutoPoints]
+  );
+
+  const recalculatePoints = useCallback(
+    async (yearFilter: number | 'all'): Promise<number> => {
+      if (!user || !activeClubId) return 0;
+      const sorted = sortRoundsChronological(rounds);
+      const updates: { id: string; points: PointMap }[] = [];
+
+      for (let i = 0; i < sorted.length; i++) {
+        const r = sorted[i];
+        if (yearFilter !== 'all' && r.seasonYear !== yearFilter) continue;
+        const autoPoints = computeAutoRoundPoints(
+          r.scores,
+          sorted.slice(0, i)
+        ).points;
+        if (!arePointMapsEqual(r.points, autoPoints)) {
+          updates.push({ id: r.id, points: autoPoints });
+        }
+      }
+
+      try {
+        for (let start = 0; start < updates.length; start += 400) {
+          const batch = writeBatch(db);
+          const chunk = updates.slice(start, start + 400);
+          for (const item of chunk) {
+            batch.update(doc(db, 'clubs', activeClubId, 'rounds', item.id), {
+              points: sanitizePoints(item.points),
+              updatedBy: user.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+        return updates.length;
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `clubs/${activeClubId}/rounds`
+        );
+      }
+    },
+    [user, activeClubId, rounds]
   );
 
   const saveYearGoal = useCallback(
@@ -655,6 +812,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       addRound,
       updateRound,
       deleteRound,
+      recalculatePoints,
       saveYearGoal,
       updateClubSettings,
     }),
@@ -676,6 +834,7 @@ export function ClubProvider({ children }: { children: React.ReactNode }) {
       addRound,
       updateRound,
       deleteRound,
+      recalculatePoints,
       saveYearGoal,
       updateClubSettings,
     ]

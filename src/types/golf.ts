@@ -9,7 +9,7 @@ export const CLUB_PLAYERS: PlayerDefinition[] = [
   { key: 'kdw', name: '김대욱' },
   { key: 'ksi', name: '김성일' },
   { key: 'kys', name: '김윤삼' },
-  { key: 'jch', name: '전창흥' },
+  { key: 'jch', name: '전창홍' },
   { key: 'csh', name: '최상호' },
   { key: 'cjh', name: '최정훈' },
   { key: 'nsi', name: '노수일' },
